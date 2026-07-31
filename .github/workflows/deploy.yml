@@ -1,0 +1,125 @@
+# Deploy.
+#
+# Staging is automatic on merge to main. Production requires a human reviewer,
+# enforced by a GitHub Environment protection rule -- gate G4.
+#
+# No agent triggers this workflow. The ops profile reads its results and can
+# open a task about a failure, but it cannot re-run or promote a deploy. A
+# deploy failure always escalates to a human.
+
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        required: true
+        type: choice
+        options: [staging, production]
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false   # never cancel a deploy mid-flight
+
+env:
+  NODE_VERSION: "20"
+
+jobs:
+  staging:
+    name: Deploy to staging
+    if: github.event_name == 'push' || inputs.environment == 'staging'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Run migrations
+        run: npm run migrate:up
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+
+      - name: Deploy
+        run: npm run deploy:staging
+        env:
+          DEPLOY_TOKEN: ${{ secrets.STAGING_DEPLOY_TOKEN }}
+
+      - name: Smoke test
+        run: npm run smoke -- --base-url "${{ vars.STAGING_URL }}"
+
+  post-deploy-e2e:
+    name: Regression UI against staging
+    needs: [staging]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+        env:
+          PLAYWRIGHT_BASE_URL: ${{ vars.STAGING_URL }}
+          CI: "true"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-staging
+          path: playwright-report/
+          retention-days: 14
+
+  production:
+    name: Deploy to production
+    if: inputs.environment == 'production'
+    needs: []
+    runs-on: ubuntu-latest
+    # GATE G4. Configure this environment in
+    # Settings -> Environments -> production with "Required reviewers".
+    # This is a structural gate: no prompt, no config typo, and no agent
+    # misbehaviour can bypass an environment protection rule.
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Run migrations
+        run: npm run migrate:up
+        env:
+          DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
+
+      - name: Deploy
+        run: npm run deploy:production
+        env:
+          DEPLOY_TOKEN: ${{ secrets.PRODUCTION_DEPLOY_TOKEN }}
+
+      - name: Smoke test
+        run: npm run smoke -- --base-url "${{ vars.PRODUCTION_URL }}"
+
+      - name: Roll back on smoke failure
+        if: failure()
+        run: npm run deploy:rollback
+        env:
+          DEPLOY_TOKEN: ${{ secrets.PRODUCTION_DEPLOY_TOKEN }}

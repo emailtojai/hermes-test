@@ -1,0 +1,198 @@
+# CI -- the deterministic judge.
+#
+# Agents cannot edit this file (denied in .claude/settings.json and enforced by
+# a PreToolUse hook). That is the point: an agent that can rewrite its own
+# verification has no verification.
+#
+# Every job here is a gate the pipeline cannot argue with.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # Fork PRs deliberately do NOT get agent runs or secrets.
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "20"
+
+jobs:
+  static:
+    name: Lint & typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --reporter=verbose
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-results
+          path: |
+            coverage/
+            test-results/
+          retention-days: 7
+
+  traceability:
+    name: Requirement traceability
+    runs-on: ubuntu-latest
+    # Catches the single most common agent failure: implementing the easy 80%
+    # of a spec and quietly dropping the awkward 20%. Every FR- id in a PRD
+    # touched by this PR must appear in at least one test file.
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check every FR has a test
+        run: |
+          set -euo pipefail
+
+          BASE="${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
+          mapfile -t PRDS < <(git diff --name-only "$BASE"...HEAD -- 'docs/prd/PRD-*.md' || true)
+
+          # On a PR that changes code but no PRD, check the PRD matching the
+          # branch slug instead.
+          if [[ ${#PRDS[@]} -eq 0 ]]; then
+            SLUG="$(echo "${{ github.head_ref }}" | sed -E 's#^(feat|fix|chore)/##')"
+            [[ -f "docs/prd/PRD-${SLUG}.md" ]] && PRDS=("docs/prd/PRD-${SLUG}.md")
+          fi
+
+          if [[ ${#PRDS[@]} -eq 0 ]]; then
+            echo "No PRD in scope; skipping traceability."
+            exit 0
+          fi
+
+          FAIL=0
+          for prd in "${PRDS[@]}"; do
+            [[ -f "$prd" ]] || continue
+            echo "::group::$prd"
+            while read -r fr; do
+              [[ -z "$fr" ]] && continue
+              if grep -rqF "$fr" tests/ 2>/dev/null; then
+                echo "  ok       $fr"
+              else
+                echo "::error file=$prd::$fr has no test coverage in tests/"
+                FAIL=1
+              fi
+            done < <(grep -oE '\bFR-[0-9]+\b' "$prd" | sort -u)
+            echo "::endgroup::"
+          done
+
+          exit $FAIL
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    needs: [static, unit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: dist/
+          retention-days: 7
+
+  e2e:
+    name: Regression UI (Playwright)
+    runs-on: ubuntu-latest
+    needs: [build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: build
+          path: dist/
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
+        env:
+          CI: "true"
+
+      # These artifacts are what the ops profile puts into a fix task so the
+      # builder can see what actually broke, rather than guessing from an
+      # assertion message.
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
+  security:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - name: Fail on secrets in the diff
+        run: |
+          set -euo pipefail
+          BASE="${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
+          if git diff "$BASE"...HEAD | grep -nE '(sk-ant-|github_pat_|BEGIN (RSA|OPENSSH) PRIVATE KEY|AKIA[0-9A-Z]{16})'; then
+            echo "::error::Possible secret in the diff"
+            exit 1
+          fi
+
+  gate:
+    name: All checks green
+    runs-on: ubuntu-latest
+    needs: [static, unit, traceability, build, e2e, security]
+    if: always()
+    # Make this the single required status check in branch protection. Adding a
+    # job above without updating branch protection would otherwise create a gate
+    # that does not actually gate.
+    steps:
+      - name: Verify
+        run: |
+          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
+            echo "::error::One or more required checks failed"
+            exit 1
+          fi
+          echo "All checks passed."
