@@ -1,0 +1,57 @@
+# The bundled demo repo (node/express cart app) — the manifest the RUNBOOK's
+# walkthrough uses. A "snake game" or "promo codes" is a FEATURE (a run in the
+# console), not a project: this manifest describes the REPO the agents work in.
+#
+#   sdlc init engine/examples/demo-repo.yml
+
+project:
+  name: Demo Store
+  slug: demo-store
+
+repo:
+  mode: existing
+  url: https://github.com/emailtojai/hermes-test
+  default_branch: main
+
+stack:
+  language: node
+  framework: express
+  database: none
+  ui: true
+
+agents:
+  orchestrator: 1
+  product-manager: 1
+  ui-prototype-designer: 1
+  architect: 1
+  tester: 1
+  engineer: 2
+  reviewer: 1
+  ops: 1
+
+models:
+  heavy:    us.anthropic.claude-opus-4-7
+  standard: us.anthropic.claude-sonnet-5
+  fast:     us.anthropic.claude-haiku-4-5-20251001-v1:0
+  overrides:
+    tester:   standard
+    engineer: standard
+    ops:      standard
+
+gates:
+  prd: true                      # G1a — sign off the PRD
+  prototype: true                # G1b — sign off the clickable prototype
+  design: true                   # G2  — sign off DESIGN + ADRs
+
+pipeline:
+  prototype: true
+  ui_regression: true
+  deploy: false                  # demo repo has no real production environment
+  traceability: true
+
+limits:
+  max_in_progress: 3
+  max_in_progress_per_profile: 1
+  max_retries: 2
+  auto_decompose: false
+  auto_promote_children: false
