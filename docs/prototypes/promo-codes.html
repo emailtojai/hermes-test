@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Prototype: Promo codes on the cart</title>
+<style>
+  body { font: 14px system-ui, sans-serif; background:#f5f5f5; margin:0; padding:24px; color:#222; }
+  .wrap { max-width: 520px; margin: 0 auto; background:#fff; border:1px solid #ddd; padding:20px; }
+  h1 { font-size:18px; margin:0 0 16px; }
+  .line { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #eee; }
+  .totals { margin-top:12px; }
+  .totals .row { display:flex; justify-content:space-between; padding:4px 0; }
+  .totals .row.total { font-weight:600; border-top:1px solid #ccc; margin-top:6px; padding-top:8px; }
+  .promo { margin-top:16px; padding-top:16px; border-top:1px solid #eee; }
+  .promo-row { display:flex; gap:8px; }
+  .promo input { flex:1; padding:6px 8px; border:1px solid #bbb; }
+  .promo button { padding:6px 12px; background:#111; color:#fff; border:0; cursor:pointer; }
+  .promo button.remove { background:#666; }
+  .active { margin-top:8px; padding:8px; background:#e8f5e8; border:1px solid #bcd; font-size:13px;
+            display:flex; justify-content:space-between; align-items:center; }
+  .error { margin-top:8px; padding:8px; background:#fdecec; border:1px solid #d99; color:#900; font-size:13px; }
+  .loading { margin-top:8px; padding:8px; background:#fff8dc; border:1px solid #cc9; font-size:13px; }
+  .empty { padding:16px; text-align:center; color:#888; }
+  .switcher { position:fixed; bottom:8px; right:8px; background:#111; color:#fff;
+              padding:6px 10px; border-radius:6px; font:12px system-ui; z-index:9999; }
+  .switcher select { margin-left:4px; }
+  .note { border:2px dashed #c60; padding:8px; margin:12px 0; font-size:12px; background:#fff8e1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Your cart</h1>
+
+  <div id="items" data-testid="cart-items">
+    <div class="line"><span>Nous Research mug</span><span data-testid="line-total-MUG-01">$12.00</span></div>
+    <div class="line"><span>Sticker pack</span><span data-testid="line-total-STK-01">$3.00</span></div>
+  </div>
+
+  <div id="empty-view" class="empty" style="display:none" data-testid="cart-empty">
+    Your cart is empty.
+  </div>
+
+  <div class="totals" id="totals">
+    <div class="row"><span>Subtotal</span><span data-testid="subtotal">$15.00</span></div>
+    <div class="row" id="discount-row" style="display:none">
+      <span>Discount (<span data-testid="discount-code-label">WELCOME10</span>)</span>
+      <span data-testid="discount">-$0.00</span>
+    </div>
+    <div class="row total"><span>Total</span><span data-testid="total">$15.00</span></div>
+  </div>
+
+  <div class="promo">
+    <div class="promo-row">
+      <input data-testid="promo-input" id="promo-input" placeholder="Promo code" autocomplete="off">
+      <button data-testid="promo-apply" id="promo-apply">Apply</button>
+    </div>
+
+    <div id="promo-loading" class="loading" style="display:none" data-testid="promo-loading">Applying&hellip;</div>
+
+    <div id="promo-active-box" class="active" style="display:none">
+      <span>Code <strong data-testid="promo-active">WELCOME10</strong> applied &mdash; 10% off.</span>
+      <button data-testid="promo-remove" id="promo-remove" class="remove">Remove</button>
+    </div>
+
+    <div id="promo-error-box" class="error" style="display:none" data-testid="promo-error"></div>
+  </div>
+
+  <div class="note" data-testid="scope-note">
+    Prototype covers FR-1..FR-5 (input, apply, unknown, replace, remove) and FR-6 (expired code)
+    via the state switcher. FR-7 (rounding) and FR-8 (reset clears code) have no dedicated UI &mdash;
+    verified in unit / e2e tests.
+  </div>
+</div>
+
+<div class="switcher">
+  state:
+  <select data-testid="proto-state" id="proto-state">
+    <option value="default">default</option>
+    <option value="empty">empty cart</option>
+    <option value="loading">loading</option>
+    <option value="applied">code applied</option>
+    <option value="error-unknown">error: unknown</option>
+    <option value="error-expired">error: expired</option>
+  </select>
+</div>
+
+<script>
+  // ---- Fixture data (all state, no backend) ----
+  const REGISTRY = {
+    WELCOME10: { percent: 10, expired: false },
+    EXPIRED50: { percent: 50, expired: true }
+  };
+  const SUBTOTAL_CENTS = 1500;
+
+  let activeCode = null;
+  let lastError = null;
+  let loading = false;
+
+  const $ = (id) => document.getElementById(id);
+  const fmt = (cents) => "$" + (cents / 100).toFixed(2);
+
+  function computeDiscountCents() {
+    if (!activeCode) return 0;
+    const entry = REGISTRY[activeCode];
+    if (!entry) return 0;
+    return Math.floor(SUBTOTAL_CENTS * entry.percent / 100);
+  }
+
+  function render() {
+    const discount = computeDiscountCents();
+    const total = SUBTOTAL_CENTS - discount;
+    $("subtotal").textContent = fmt(SUBTOTAL_CENTS);
+    $("total").textContent = fmt(total);
+    $("discount").textContent = "-" + fmt(discount);
+    $("discount-row").style.display = activeCode ? "flex" : "none";
+    if (activeCode) $("discount-code-label").textContent = activeCode;
+
+    $("promo-active-box").style.display = activeCode ? "flex" : "none";
+    if (activeCode) document.querySelector('[data-testid="promo-active"]').textContent = activeCode;
+
+    $("promo-loading").style.display = loading ? "block" : "none";
+
+    const errBox = $("promo-error-box");
+    if (lastError) {
+      errBox.style.display = "block";
+      errBox.textContent = lastError.message + " (" + lastError.code + ")";
+    } else {
+      errBox.style.display = "none";
+    }
+  }
+
+  function applyCode(raw) {
+    const code = (raw || "").trim().toUpperCase();
+    if (!code) { $("promo-input").focus(); return; }
+    lastError = null;
+    loading = true; render();
+    setTimeout(() => {
+      loading = false;
+      const entry = REGISTRY[code];
+      if (!entry) {
+        lastError = { code: "unknown_code", message: "That code isn't recognised." };
+      } else if (entry.expired) {
+        lastError = { code: "expired_code", message: "That code has expired." };
+      } else {
+        activeCode = code;
+        $("promo-input").value = "";
+      }
+      render();
+    }, 250);
+  }
+
+  function removeCode() { activeCode = null; lastError = null; render(); }
+
+  function setProtoState(s) {
+    activeCode = null; lastError = null; loading = false;
+    $("items").style.display = "block";
+    $("empty-view").style.display = "none";
+    $("promo-input").value = "";
+    if (s === "empty") { $("items").style.display = "none"; $("empty-view").style.display = "block"; }
+    else if (s === "loading") { loading = true; }
+    else if (s === "applied") { activeCode = "WELCOME10"; }
+    else if (s === "error-unknown") { lastError = { code: "unknown_code", message: "That code isn't recognised." }; }
+    else if (s === "error-expired") { lastError = { code: "expired_code", message: "That code has expired." }; }
+    render();
+  }
+
+  $("promo-apply").addEventListener("click", () => applyCode($("promo-input").value));
+  $("promo-input").addEventListener("keydown", (e) => { if (e.key === "Enter") applyCode(e.target.value); });
+  $("promo-remove").addEventListener("click", removeCode);
+  $("proto-state").addEventListener("change", (e) => setProtoState(e.target.value));
+
+  render();
+</script>
+</body>
+</html>
