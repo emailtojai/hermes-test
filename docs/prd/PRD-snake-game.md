@@ -1,9 +1,12 @@
 # PRD: Snake Game
 
 **Slug:** snake-game
-**Status:** draft
+**Status:** approved
 **Author:** product-manager (Hermes)
 **Date:** 2026-08-02
+**Approved:** 2026-08-02 by `default` (G1a gate, kanban task `t_48cda4e3`). The
+`ASSUMED` answers to Q1, Q2, Q3 and Q5 were ratified as written and are now binding
+requirements. Q4 remains open by design — it is the architect's call, not a scope gap.
 
 ## Problem
 
@@ -374,23 +377,31 @@ shortcuts still work.
 
 ## Open questions
 
-- [ ] **Q1** (blocks FR-1): Is 20×20 the right board, or should it match a canvas
-      pixel size the designer prefers? — `ASSUMED: 20×20 cells.` Small enough to fill
-      in a demo, large enough that self-collision is reachable.
-- [ ] **Q2** (blocks FR-6): Should the best score persist across reloads via
-      `localStorage`? — `ASSUMED: no — in-memory for the tab only.` Persistence makes
-      e2e specs order-dependent unless they clear storage, and CLAUDE.md's specs
-      already share state serially. Say the word and this becomes an FR.
-- [ ] **Q3** (blocks FR-9): On `gameover`, should Enter go back to `menu` or restart
-      the run immediately? — `ASSUMED: back to menu`, so difficulty can be changed
-      between attempts. Immediate restart is fewer keystrokes but locks difficulty in.
-- [ ] **Q4** (blocks FR-12): Canvas or DOM grid for rendering? — **deliberately not
-      assumed.** This is a design decision; the acceptance criteria are written
+Q1, Q2, Q3 and Q5 were closed at the G1a gate on 2026-08-02: the reviewer approved
+the PRD with the `ASSUMED` answers intact, so each assumption below is now a
+**RATIFIED** decision and binds FR-1, FR-6, FR-9 and FR-10 respectively. Downstream
+agents should treat them as requirements, not as latitude. Q4 is genuinely still open
+and belongs to DESIGN.
+
+- [x] **Q1** (blocked FR-1) — **RATIFIED: 20×20 cells.** Is 20×20 the right board,
+      or should it match a canvas pixel size the designer prefers? Small enough to
+      fill in a demo, large enough that self-collision is reachable.
+- [x] **Q2** (blocked FR-6) — **RATIFIED: no persistence — in-memory for the tab
+      only.** Should the best score survive a reload via `localStorage`? It should
+      not: persistence makes the serial e2e specs order-dependent unless they clear
+      storage, and CLAUDE.md's specs already share in-memory state. No `localStorage`
+      in the implementation.
+- [x] **Q3** (blocked FR-9) — **RATIFIED: `gameover` + Enter returns to `menu`.**
+      Not an immediate restart. Going via the menu is one extra keystroke and buys the
+      player a difficulty change between attempts; the FR-9 transition table already
+      encodes this.
+- [ ] **Q4** (blocks FR-12) — **STILL OPEN, for the architect.** Canvas or DOM grid
+      for rendering? **Deliberately not assumed.** This is a design decision; the acceptance criteria are written
       against `data-testid` and `data-cols`/`data-rows`, both of which either approach
       can satisfy. Architect decides in DESIGN-snake-game.
-- [ ] **Q5** (blocks FR-10): Are three difficulty levels enough, or is a
-      speed-up-as-you-grow mode wanted? — `ASSUMED: three fixed levels only`, per Out
-      of scope. Progressive speed changes the collision test matrix materially.
+- [x] **Q5** (blocked FR-10) — **RATIFIED: three fixed levels only** (200 / 120 /
+      80 ms per FR-10), no speed-up-as-you-grow. Progressive speed would change the
+      collision test matrix materially and stays in Out of scope.
 
 ## Out of band
 
