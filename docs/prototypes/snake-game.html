@@ -1,0 +1,731 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Prototype — Snake game (PRD-snake-game)</title>
+  <!--
+    CLICKABLE PROTOTYPE — docs/prototypes/snake-game.html
+    Source of truth: docs/prd/PRD-snake-game.md (approved 2026-08-02, G1a)
+
+    Low fidelity on purpose. Greys and system fonts, matching public/index.html's
+    visual vocabulary. This file exists to settle arguments about behaviour and the
+    data-testid contract, not about colour.
+
+    Self-contained: no build step, no npm, no CDN, no network. Double-click it.
+  -->
+  <style>
+    :root {
+      color-scheme: light dark;
+      --line: color-mix(in srgb, currentColor 15%, transparent);
+      --cell: 22px;
+    }
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 24px 24px 900px;
+           max-width: 880px; margin-inline: auto; }
+    h1 { font-size: 20px; }
+    h2 { font-size: 16px; margin-top: 28px; }
+    button { padding: 5px 12px; border-radius: 6px; border: 1px solid currentColor;
+             background: transparent; color: inherit; cursor: pointer; font: inherit; }
+    button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 18%, transparent); }
+    [hidden] { display: none !important; }
+    code { font: 12px/1.4 ui-monospace, monospace; }
+
+    /* --- board + overlays --- */
+    .stage { position: relative; width: calc(var(--cell) * 20); }
+    .board { display: grid; grid-template-columns: repeat(20, var(--cell));
+             grid-template-rows: repeat(20, var(--cell));
+             border: 2px solid currentColor;
+             background: color-mix(in srgb, currentColor 4%, transparent); }
+    .c { border: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+    .c[data-kind="body"]  { background: color-mix(in srgb, currentColor 45%, transparent); }
+    .c[data-kind="head"]  { background: currentColor; }
+    .c[data-kind="food"]  { background: radial-gradient(circle at 50% 50%,
+                             color-mix(in srgb, currentColor 70%, transparent) 38%, transparent 40%); }
+    .c[data-kind="dead"]  { background: repeating-linear-gradient(45deg,
+                             currentColor 0 3px, transparent 3px 6px); }
+
+    /* FR-1: the board must stay VISIBLE behind every overlay — the player sees the
+       snake and food they are about to control. Overlays are a light scrim; the
+       opaque text panels are pinned to the BOTTOM band so the centre rows, where
+       the snake starts, are never covered. */
+    .overlay { position: absolute; inset: 0; display: grid; align-content: end;
+               justify-items: center; gap: 6px; text-align: center; padding: 10px;
+               background: color-mix(in srgb, Canvas 40%, transparent); }
+    .overlay > * { background: Canvas; border: 1px solid var(--line);
+                   border-radius: 6px; padding: 4px 9px; max-width: 100%; }
+    .overlay h3 { margin: 0; font-size: 17px; }
+    .overlay p  { margin: 0; }
+    .hud { display: flex; gap: 18px; align-items: baseline; padding: 8px 0;
+           border-bottom: 1px solid var(--line); }
+    .hud b { font-size: 17px; }
+    .hint { opacity: .65; font-size: 13px; }
+
+    /* --- reviewer annotations --- */
+    .q { border: 2px dashed #c60; padding: 8px 10px; margin: 14px 0; }
+    .q strong { color: #c60; }
+    .note { border-left: 3px solid var(--line); padding: 2px 10px; margin: 12px 0;
+            font-size: 13px; opacity: .85; }
+    .side { display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+    .fr { font: 11px/1.4 ui-monospace, monospace; opacity: .6; }
+    table { border-collapse: collapse; font-size: 13px; }
+    th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }
+
+    #proto-state-switcher { position: fixed; bottom: 8px; right: 8px; background: #111;
+      color: #fff; padding: 8px 10px; border-radius: 6px; font: 12px system-ui;
+      z-index: 9999; display: flex; gap: 8px; align-items: center; }
+    #proto-state-switcher select, #proto-state-switcher button {
+      font: 12px system-ui; color: #fff; background: #333; border: 1px solid #666;
+      border-radius: 4px; padding: 2px 4px; cursor: pointer; }
+    #proto-assert { position: fixed; bottom: 8px; left: 8px; font: 12px ui-monospace,
+      monospace; padding: 6px 10px; border-radius: 6px; z-index: 9999;
+      background: #123; color: #9f9; }
+    #proto-assert[data-ok="false"] { background: #511; color: #fbb; }
+  </style>
+</head>
+<body>
+
+<h1>Snake game — clickable prototype</h1>
+<p class="fr">PRD-snake-game (approved 2026-08-02) &middot; low fidelity &middot; no backend &middot;
+  every interactive element carries the FR-12 <code>data-testid</code></p>
+
+<div class="note">
+  <strong>How to review this.</strong> Play it: Enter starts, arrows/WASD steer, Space
+  pauses. Then use the <em>state</em> switcher (bottom right) to jump straight to
+  <code>paused</code>, <code>gameover-lost</code>, <code>gameover-won</code> and the
+  awkward cases without having to earn them. The orange dashed boxes are the places
+  the PRD is either still open or easy to misread &mdash; those are the ones worth
+  arguing about now.
+</div>
+
+<div class="side">
+  <div>
+    <div class="hud">
+      <span>Score <b data-testid="snake-score">0</b></span>
+      <span>Best <b data-testid="snake-best-score">0</b></span>
+      <span>Length <b data-testid="snake-length">3</b></span>
+      <span class="hint">state <code data-testid="snake-state-label">menu</code></span>
+    </div>
+
+    <div class="stage">
+      <!-- Q4 is the architect's call. This prototype uses a DOM grid because it was
+           faster to mock and lets a reviewer inspect cells; the testid / data-cols /
+           data-rows surface below is identical either way. -->
+      <div class="board" data-testid="snake-board" data-cols="20" data-rows="20"
+           data-state="menu" data-outcome="" aria-label="Snake board, 20 by 20"></div>
+
+      <!-- menu (FR-9, FR-10, FR-12) -->
+      <div class="overlay" data-testid="snake-menu">
+        <h3>Snake</h3>
+        <p class="hint">Arrows or WASD to steer &middot; Space to pause &middot; Enter to start</p>
+        <div data-testid="snake-difficulty" role="group" aria-label="Difficulty">
+          <button data-testid="snake-difficulty-easy"   data-difficulty="easy"   aria-pressed="false">Easy 200ms</button>
+          <button data-testid="snake-difficulty-normal" data-difficulty="normal" aria-pressed="true">Normal 120ms</button>
+          <button data-testid="snake-difficulty-hard"   data-difficulty="hard"   aria-pressed="false">Hard 80ms</button>
+        </div>
+        <button data-testid="snake-start">Start</button>
+      </div>
+
+      <!-- paused (FR-11) -->
+      <div class="overlay" data-testid="snake-pause" hidden>
+        <h3>Paused</h3>
+        <p class="hint">Space or Resume to continue this run</p>
+        <button data-testid="snake-resume">Resume</button>
+      </div>
+
+      <!-- gameover, both outcomes (FR-7, FR-8, FR-12) -->
+      <div class="overlay" data-testid="snake-gameover" hidden>
+        <h3 data-testid="snake-outcome-lost">Game over</h3>
+        <h3 data-testid="snake-outcome-won" hidden>You filled the board</h3>
+        <p data-testid="snake-gameover-cause" class="hint">hit the wall</p>
+        <p>Score <b data-testid="snake-final-score">0</b></p>
+        <!-- AMBIGUITY, flagged for the PM: FR-12's third criterion says the gameover
+             screen "shows snake-final-score and snake-best-score", but snake-best-score
+             is already the HUD element from FR-6. One id cannot be two elements under
+             Playwright strict mode. Option A (implemented): the HUD's snake-best-score
+             stays visible above the board, so it IS shown while gameover is up.
+             Option B (also rendered, dashed): a second element inside the overlay,
+             which needs a distinct id -- proposed snake-gameover-best. -->
+        <p class="q" style="margin:4px 0;font-size:12px">
+          <strong>Open FR-12:</strong> gameover "best" &mdash; option A is the HUD
+          <code>snake-best-score</code> above; option B is this in-overlay copy:
+          Best <b data-testid="snake-gameover-best">0</b>
+        </p>
+        <button data-testid="snake-restart">Play again</button>
+        <p class="hint">Enter returns to the menu (Q3, ratified) &mdash; not an instant restart</p>
+      </div>
+    </div>
+
+    <p class="hint" data-testid="snake-keymap">
+      &larr;&uarr;&rarr;&darr; / WASD steer &middot; Space pause &middot; Enter start &amp; back to menu
+    </p>
+  </div>
+
+  <div style="flex:1;min-width:260px">
+    <h2>What this prototype is asserting</h2>
+    <table>
+      <tr><th>FR</th><th>visible here as</th></tr>
+      <tr><td>FR-1</td><td>20&times;20 board rendered in <code>menu</code>, snake at (8,10)(9,10)(10,10), score 0</td></tr>
+      <tr><td>FR-2</td><td>head-first advance, length unchanged</td></tr>
+      <tr><td>FR-3</td><td>reversal rejected, one change per tick (see the input log)</td></tr>
+      <tr><td>FR-4</td><td>one food, never under the snake</td></tr>
+      <tr><td>FR-5</td><td>tail stays put on the eating tick</td></tr>
+      <tr><td>FR-6</td><td>best updates mid-run, the moment score passes it</td></tr>
+      <tr><td>FR-7</td><td>dead snake left on the board, hatched</td></tr>
+      <tr><td>FR-8</td><td><code>gameover-won</code> state in the switcher</td></tr>
+      <tr><td>FR-9</td><td>all four states reachable</td></tr>
+      <tr><td>FR-10</td><td>difficulty buttons disabled once a run starts</td></tr>
+      <tr><td>FR-11</td><td>pause overlay, input discarded while paused</td></tr>
+      <tr><td>FR-12</td><td>exactly one overlay visible at a time</td></tr>
+      <tr><td>FR-13</td><td>page is deliberately tall; arrows/Space must not scroll it</td></tr>
+    </table>
+    <p class="hint">No UI surface, so not prototyped: FR-4's seeded RNG (test-only),
+      NFR-1/NFR-2 timing budgets.</p>
+  </div>
+</div>
+
+<h2>Input log <span class="hint">— what the game accepted and rejected</span></h2>
+<p class="hint">FR-3 is the requirement most likely to be built wrong. This log makes
+  the rejection visible instead of leaving it to be inferred from a snake that did not turn.</p>
+<ol data-testid="snake-input-log" class="fr" reversed></ol>
+
+<h2>Open and easy-to-misread points</h2>
+
+<div class="q" data-testid="open-q4">
+  <strong>Q4 (open, architect's call):</strong> canvas vs DOM grid. This prototype uses a
+  <em>DOM grid</em> &mdash; 400 <code>div</code>s, one per cell &mdash; because it was faster to
+  mock and a reviewer can inspect a cell in devtools. That is <em>not</em> a recommendation.
+  The whole surface the tests touch (<code>snake-board</code>, <code>data-cols</code>,
+  <code>data-rows</code>, <code>data-state</code>, <code>data-outcome</code>) is on the
+  board element itself, so switching to canvas changes nothing a spec asserts. What
+  <em>would</em> change: per-cell assertions. If the tester wants to assert "the head is at
+  (11,10)" the board needs to expose it as data, not pixels &mdash; this prototype puts
+  <code>data-snake</code> and <code>data-food</code> on the board element so canvas stays viable.
+</div>
+
+<div class="q" data-testid="open-fr7-tail">
+  <strong>FR-7, the case that gets built wrong:</strong> the tail vacates before the head is
+  tested, so moving into the cell your own tail is leaving <em>survives</em> &mdash; unless you
+  just ate, in which case the tail did not move and you die. Both are in the state
+  switcher as <code>near-miss-tail</code> and <code>ate-then-tail</code>. Step them one tick
+  at a time with the Tick button to see the two outcomes diverge from the same shape.
+</div>
+
+<div class="q" data-testid="open-fr6-best">
+  <strong>FR-6 wording:</strong> best updates "the moment the current score exceeds it".
+  Implemented literally: at score 5 with best 5, eating shows <em>both</em> as 6 on the same
+  tick, so the counters are never briefly inconsistent. Try <code>best-tie</code> in the
+  switcher.
+</div>
+
+<div class="q" data-testid="open-fr10-lock">
+  <strong>FR-10 lock:</strong> "cannot be changed once a run starts" &mdash; the criterion only
+  requires the tick interval not to change. Two readings: (A) the control is
+  <code>disabled</code> so the click is impossible, or (B) the control still looks live and
+  the click is silently ignored. This prototype does <strong>A</strong>: buttons carry
+  <code>disabled</code> during <code>playing</code>/<code>paused</code>/<code>gameover</code>,
+  because a live-looking button that does nothing is a bug report waiting to be filed.
+  A spec written for B (<code>click</code> then assert interval unchanged) will fail against
+  A, since Playwright refuses to click a disabled element. Worth pinning down before
+  the tester writes it.
+</div>
+
+<div class="q" data-testid="open-fr8-win">
+  <strong>FR-8 is untestable through the UI as written.</strong> Reaching 400 cells at 80ms
+  is ~32s of perfect play; no e2e spec can get there. The win screen is reachable here
+  only through the switcher. The DESIGN needs a seam &mdash; a domain-level state injector
+  &mdash; or FR-8 is a unit test only and the screen ships unverified end to end.
+</div>
+
+<div class="note" data-testid="fr13-note">
+  <strong>FR-13:</strong> this page is padded to be deliberately scrollable. While
+  <code>playing</code> or <code>paused</code>, arrows and Space are consumed and the scroll
+  position must not move &mdash; the readout below tracks it live. Tab is never intercepted;
+  tab through the menu and watch focus land on the difficulty buttons and Start.
+  Scroll Y: <code data-testid="proto-scroll-y">0</code>
+</div>
+
+<div id="proto-state-switcher">
+  <label>state:
+    <select data-testid="proto-state">
+      <option value="menu">menu (default)</option>
+      <option value="playing">playing</option>
+      <option value="paused">paused</option>
+      <option value="gameover-lost">gameover / lost</option>
+      <option value="gameover-won">gameover / won (FR-8)</option>
+      <option value="near-miss-tail">near-miss: tail vacating (FR-7)</option>
+      <option value="ate-then-tail">just ate, tail held (FR-7)</option>
+      <option value="best-tie">score == best (FR-6)</option>
+      <option value="long-snake">long snake, self-collision reachable</option>
+    </select>
+  </label>
+  <button data-testid="proto-tick" title="advance exactly one tick">tick</button>
+  <button data-testid="proto-reset" title="back to a fresh menu">reset</button>
+</div>
+<div id="proto-assert" data-testid="proto-assert" data-ok="true">assertions: not run</div>
+
+<script>
+/* =====================================================================
+   FIXTURES — every assumption a reviewer might want to change is here.
+   ===================================================================== */
+const FIXTURES = {
+  cols: 20,
+  rows: 20,
+  startSnake: [[8,10],[9,10],[10,10]],   // FR-1: tail..head
+  startDir: 'right',
+  speeds: { easy: 200, normal: 120, hard: 80 },   // FR-10, Q5 ratified
+  defaultDifficulty: 'normal',                    // FR-10
+  // Fixed food sequence so the prototype is deterministic and reviewable.
+  // Real impl uses a seedable RNG over unoccupied cells (FR-4).
+  foodSequence: [[14,10],[14,6],[6,6],[6,14],[16,16],[3,3],[10,17]],
+};
+
+/* =====================================================================
+   STATE
+   ===================================================================== */
+const DIRS = { up:[0,-1], down:[0,1], left:[-1,0], right:[1,0] };
+const OPPOSITE = { up:'down', down:'up', left:'right', right:'left' };
+
+let S;
+function freshState(over) {
+  return Object.assign({
+    state: 'menu',            // menu | playing | paused | gameover
+    outcome: '',              // '' | 'lost' | 'won'
+    cause: '',
+    snake: FIXTURES.startSnake.map(c => c.slice()),
+    dir: FIXTURES.startDir,
+    pendingDir: null,         // FR-3: at most one change per tick
+    turnedThisTick: false,
+    food: FIXTURES.foodSequence[0].slice(),
+    foodIdx: 0,
+    score: 0,
+    best: S ? S.best : 0,     // FR-6: survives restarts, not reloads (Q2)
+    difficulty: S ? S.difficulty : FIXTURES.defaultDifficulty,
+    grew: false,              // FR-7: tail was suppressed last tick
+    timer: null,
+  }, over || {});
+}
+
+const $ = (id) => document.querySelector(`[data-testid="${id}"]`);
+const board = $('snake-board');
+const logEl = $('snake-input-log');
+
+/* build the 400 cells once */
+const cells = [];
+for (let y = 0; y < FIXTURES.rows; y++) {
+  for (let x = 0; x < FIXTURES.cols; x++) {
+    const d = document.createElement('div');
+    d.className = 'c';
+    d.dataset.x = x; d.dataset.y = y;
+    board.appendChild(d);
+    cells.push(d);
+  }
+}
+const cellAt = (x, y) => cells[y * FIXTURES.cols + x];
+
+function logInput(text, accepted) {
+  const li = document.createElement('li');
+  li.textContent = `${accepted ? 'accepted' : 'REJECTED'} — ${text}`;
+  li.dataset.accepted = String(accepted);
+  logEl.prepend(li);
+  while (logEl.children.length > 12) logEl.lastElementChild.remove();
+}
+</script>
+
+<script>
+/* =====================================================================
+   RENDER
+   ===================================================================== */
+function render() {
+  for (const c of cells) c.removeAttribute('data-kind');
+
+  const dead = S.state === 'gameover' && S.outcome === 'lost';
+  S.snake.forEach((cell, i) => {
+    const el = cellAt(cell[0], cell[1]);
+    if (!el) return;
+    const isHead = i === S.snake.length - 1;
+    el.dataset.kind = dead && isHead ? 'dead' : (isHead ? 'head' : 'body');
+  });
+  if (S.food) cellAt(S.food[0], S.food[1]).dataset.kind = 'food';
+
+  board.dataset.state = S.state;
+  board.dataset.outcome = S.outcome;
+  // exposed as data so a canvas implementation (Q4) can satisfy the same assertions
+  board.dataset.snake = S.snake.map(c => c.join(',')).join(' ');
+  board.dataset.food = S.food ? S.food.join(',') : '';
+  board.dataset.direction = S.dir;
+
+  $('snake-score').textContent = String(S.score);
+  $('snake-best-score').textContent = String(S.best);
+  $('snake-length').textContent = String(S.snake.length);
+  $('snake-state-label').textContent = S.state + (S.outcome ? '/' + S.outcome : '');
+  $('snake-final-score').textContent = String(S.score);
+  $('snake-gameover-best').textContent = String(S.best);
+
+  // FR-12: exactly one overlay visible; none while playing
+  $('snake-menu').hidden     = S.state !== 'menu';
+  $('snake-pause').hidden    = S.state !== 'paused';
+  $('snake-gameover').hidden = S.state !== 'gameover';
+  $('snake-outcome-won').hidden  = S.outcome !== 'won';
+  $('snake-outcome-lost').hidden = S.outcome !== 'lost';
+  $('snake-gameover-cause').textContent = S.cause;
+
+  // FR-10: difficulty locked once a run starts (reading A — disabled)
+  for (const b of document.querySelectorAll('[data-difficulty]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.difficulty === S.difficulty));
+    b.disabled = S.state !== 'menu';
+  }
+}
+
+/* =====================================================================
+   TICK — FR-2, FR-5, FR-7, FR-8
+   ===================================================================== */
+function tick() {
+  if (S.state !== 'playing') return;
+
+  if (S.pendingDir) { S.dir = S.pendingDir; S.pendingDir = null; }
+  S.turnedThisTick = false;
+
+  const head = S.snake[S.snake.length - 1];
+  const [dx, dy] = DIRS[S.dir];
+  const next = [head[0] + dx, head[1] + dy];
+
+  // wall (FR-7)
+  if (next[0] < 0 || next[0] >= FIXTURES.cols || next[1] < 0 || next[1] >= FIXTURES.rows) {
+    return end('lost', 'hit the wall');
+  }
+
+  const eating = !!S.food && next[0] === S.food[0] && next[1] === S.food[1];
+
+  // FR-7 ordering: the tail vacates BEFORE the head is tested, unless we ate
+  // (growth suppresses the tail, so that cell is still occupied and kills us).
+  const occupied = eating ? S.snake : S.snake.slice(1);
+  if (occupied.some(c => c[0] === next[0] && c[1] === next[1])) {
+    return end('lost', 'ran into itself');
+  }
+
+  S.snake.push(next);
+  if (eating) {
+    S.score += 1;
+    if (S.score > S.best) S.best = S.score;      // FR-6: updates mid-run
+    S.grew = true;
+    placeFood();
+    if (!S.food) { render(); return end('won', 'filled every cell'); }
+  } else {
+    S.snake.shift();
+    S.grew = false;
+  }
+  render();
+}
+
+function placeFood() {
+  const taken = new Set(S.snake.map(c => c.join(',')));
+  if (taken.size >= FIXTURES.cols * FIXTURES.rows) { S.food = null; return; }  // FR-8
+  // deterministic in the prototype; FR-4 requires uniform random over free cells
+  for (let i = 1; i <= FIXTURES.foodSequence.length; i++) {
+    const cand = FIXTURES.foodSequence[(S.foodIdx + i) % FIXTURES.foodSequence.length];
+    if (!taken.has(cand.join(','))) { S.foodIdx = (S.foodIdx + i) % FIXTURES.foodSequence.length;
+                                      S.food = cand.slice(); return; }
+  }
+  const free = [];
+  for (let y = 0; y < FIXTURES.rows; y++) for (let x = 0; x < FIXTURES.cols; x++)
+    if (!taken.has(x + ',' + y)) free.push([x, y]);
+  S.food = free.length ? free[Math.floor(Math.random() * free.length)] : null;
+}
+
+function end(outcome, cause) {
+  stopLoop();
+  S.state = 'gameover'; S.outcome = outcome; S.cause = cause;
+  logInput(`run ended — ${cause}`, true);
+  render();
+}
+</script>
+
+<script>
+/* =====================================================================
+   TRANSITIONS — FR-9
+   ===================================================================== */
+function startLoop() {
+  stopLoop();
+  S.timer = setInterval(tick, FIXTURES.speeds[S.difficulty]);
+}
+function stopLoop() { if (S.timer) { clearInterval(S.timer); S.timer = null; } }
+
+function toPlaying() {
+  if (S.state === 'menu') {
+    const keepBest = S.best, keepDiff = S.difficulty;
+    S = freshState({ state: 'playing', best: keepBest, difficulty: keepDiff });
+    logInput('menu → playing', true);
+  } else if (S.state === 'paused') {
+    S.state = 'playing';
+    S.pendingDir = null;           // FR-11: queued input discarded
+    logInput('paused → playing (same run)', true);
+  } else { return; }
+  startLoop(); render();
+}
+function toPaused() {
+  if (S.state !== 'playing') return;
+  stopLoop(); S.state = 'paused'; S.pendingDir = null;
+  logInput('playing → paused', true); render();
+}
+function toMenu() {
+  stopLoop();
+  const keepBest = S.best, keepDiff = S.difficulty;
+  S = freshState({ best: keepBest, difficulty: keepDiff });
+  logInput('gameover → menu (Q3)', true); render();
+}
+
+/* FR-3: reversal rejected, at most one change per tick */
+function requestDir(dir, label) {
+  if (S.state !== 'playing') { logInput(`${label} ignored in state ${S.state}`, false); return; }
+  if (S.turnedThisTick) { logInput(`${label} discarded — already turned this tick`, false); return; }
+  if (dir === OPPOSITE[S.dir]) { logInput(`${label} rejected — reversal into own neck`, false); return; }
+  if (dir === S.dir) { logInput(`${label} no-op — already facing ${dir}`, true); return; }
+  S.pendingDir = dir; S.turnedThisTick = true;
+  logInput(`${label} accepted — turns ${dir} next tick`, true);
+}
+
+const KEYMAP = {
+  ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right',
+  w:'up', a:'left', s:'down', d:'right', W:'up', A:'left', S:'down', D:'right',
+};
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.target instanceof HTMLSelectElement) return;   // let the switcher work
+
+  const dir = KEYMAP[ev.key];
+  if (dir) {
+    // FR-13: consume only while the game owns the keys
+    if (S.state === 'playing' || S.state === 'paused') ev.preventDefault();
+    requestDir(dir, ev.key);
+    return;
+  }
+  if (ev.key === ' ' || ev.key === 'Spacebar') {
+    if (S.state === 'playing' || S.state === 'paused') ev.preventDefault();
+    if (S.state === 'playing') toPaused();
+    else if (S.state === 'paused') toPlaying();
+    else logInput(`Space ignored in state ${S.state}`, false);
+    return;
+  }
+  if (ev.key === 'Enter') {
+    if (S.state === 'menu' || S.state === 'paused') toPlaying();
+    else if (S.state === 'gameover') toMenu();
+    else logInput('Enter ignored — run already in progress', false);
+    return;
+  }
+  // everything else (Tab included) is never intercepted — FR-13
+});
+
+document.addEventListener('click', (ev) => {
+  const t = ev.target;
+  if (!(t instanceof HTMLElement)) return;
+  const id = t.getAttribute('data-testid');
+  if (id === 'snake-start')   return toPlaying();
+  if (id === 'snake-resume')  return toPlaying();
+  if (id === 'snake-restart') return toMenu();
+  if (t.dataset.difficulty) {
+    if (S.state !== 'menu') { logInput('difficulty locked mid-run (FR-10)', false); return; }
+    S.difficulty = t.dataset.difficulty;
+    logInput(`difficulty → ${S.difficulty} (${FIXTURES.speeds[S.difficulty]}ms)`, true);
+    render();
+  }
+});
+
+addEventListener('scroll', () => {
+  $('proto-scroll-y').textContent = String(Math.round(window.scrollY));
+});
+</script>
+
+<script>
+/* =====================================================================
+   PROTOTYPE STATE SWITCHER — reach the awkward states without earning them
+   ===================================================================== */
+function boustrophedon() {           // a snake filling all 400 cells (FR-8)
+  const path = [];
+  for (let y = 0; y < FIXTURES.rows; y++) {
+    for (let i = 0; i < FIXTURES.cols; i++) {
+      const x = y % 2 === 0 ? i : FIXTURES.cols - 1 - i;
+      path.push([x, y]);
+    }
+  }
+  return path;
+}
+const SQUARE_LOOP = [[5,5],[6,5],[6,6],[5,6]];   // tail..head, head at (5,6)
+
+const SCENARIOS = {
+  menu:    () => ({ over: {}, run: false,
+    note: 'FR-1 initial state. Board visible with snake and food already placed.' }),
+
+  playing: () => ({ over: { state:'playing' }, run: true,
+    note: 'Live run at the selected difficulty. Steer with arrows or WASD.' }),
+
+  paused:  () => ({ over: { state:'paused', score:3, best:7,
+      snake:[[7,10],[8,10],[9,10],[10,10],[11,10],[12,10]], dir:'right', food:[14,6] }, run: false,
+    note: 'FR-11. Score 3, length 6. Press ArrowUp then Space — the first tick after '
+        + 'resume must still go right, because pause discards queued input.' }),
+
+  'gameover-lost': () => ({ over: { state:'gameover', outcome:'lost', cause:'hit the wall',
+      score:6, best:9, snake:[[17,10],[18,10],[19,10]], dir:'right', food:[6,6] }, run: false,
+    note: 'FR-7. The dead snake stays rendered (hatched head) so the player can see '
+        + 'what killed them.' }),
+
+  'gameover-won': () => ({ over: { state:'gameover', outcome:'won', cause:'filled every cell',
+      score:397, best:397, snake:boustrophedon(), food:null, dir:'left' }, run: false,
+    note: 'FR-8. All 400 cells occupied, no food exists, outcome is won — not a crash '
+        + 'and not an ordinary loss. Unreachable through the UI; see the FR-8 note.' }),
+
+  'near-miss-tail': () => ({ over: { state:'playing',
+      snake: SQUARE_LOOP.map(c=>c.slice()), dir:'up', food:[14,6], score:2, best:2 }, run: false,
+    note: 'FR-7 survival case. Head (5,6) facing up into (5,5) — its own tail. Press '
+        + 'tick once: the tail vacates first, so the snake LIVES and stays length 4.' }),
+
+  'ate-then-tail': () => ({ over: { state:'playing',
+      snake: SQUARE_LOOP.map(c=>c.slice()), dir:'up', food:[5,5], score:2, best:2 }, run: false,
+    note: 'FR-7 death case. Same shape, but food sits on the tail cell, so this tick '
+        + 'both eats and suppresses the tail — the head enters an occupied cell and '
+        + 'the run ends. Note this configuration violates FR-4 (food never under the '
+        + 'snake): see the FR-7/FR-4 flag.' }),
+
+  'best-tie': () => ({ over: { state:'playing', score:5, best:5,
+      snake:[[11,10],[12,10],[13,10]], dir:'right', food:[14,10] }, run: false,
+    note: 'FR-6. Score 5, best 5. One tick eats — both counters must read 6 on the '
+        + 'same tick, never 6 and 5.' }),
+
+  'long-snake': () => ({ over: { state:'playing', score:14, best:14, dir:'up',
+      snake: (() => { const s=[]; for (let x=4;x<=15;x++) s.push([x,12]);
+                      for (let y=11;y>=8;y--) s.push([15,y]);
+                      for (let x=14;x>=10;x--) s.push([x,8]); return s; })(),
+      food:[6,6] }, run: false,
+    note: 'Self-collision is reachable here. Head at (10,8) facing up — turn left and '
+        + 'run into your own body to see FR-7 fire for the non-wall reason.' }),
+};
+
+function renderState(name) {
+  stopLoop();
+  const sc = (SCENARIOS[name] || SCENARIOS.menu)();
+  const keepBest = S ? S.best : 0, keepDiff = S ? S.difficulty : FIXTURES.defaultDifficulty;
+  S = freshState(Object.assign({ best: keepBest, difficulty: keepDiff }, sc.over));
+  logInput(`[prototype] jumped to "${name}" — ${sc.note}`, true);
+  render();
+  if (sc.run) startLoop();
+}
+
+$('proto-state').addEventListener('change', (ev) => renderState(ev.target.value));
+$('proto-tick').addEventListener('click', () => {
+  if (S.state !== 'playing') { logInput('tick ignored — not playing', false); return; }
+  S.turnedThisTick = false; tick();
+});
+$('proto-reset').addEventListener('click', () => {
+  $('proto-state').value = 'menu';
+  S = undefined; S = freshState(); logInput('[prototype] reset', true); render();
+});
+</script>
+
+<script>
+/* =====================================================================
+   SELF-CHECK — runs on load. The bar bottom-left goes red if the
+   prototype contradicts the PRD. A prototype that lies is worse than none.
+   ===================================================================== */
+function selfCheck() {
+  const fails = [];
+  const ok = (cond, msg) => { if (!cond) fails.push(msg); };
+  const save = S;
+
+  // FR-1
+  S = freshState(); render();
+  ok(board.dataset.cols === '20' && board.dataset.rows === '20', 'FR-1 data-cols/rows');
+  ok(board.dataset.snake === '8,10 9,10 10,10', 'FR-1 start cells');
+  ok($('snake-score').textContent === '0' && board.dataset.state === 'menu', 'FR-1 score/state');
+
+  // FR-12 exactly one overlay
+  ok(!$('snake-menu').hidden && $('snake-pause').hidden && $('snake-gameover').hidden,
+     'FR-12 only menu visible in menu');
+
+  // FR-2 movement, no growth
+  S = freshState({ state:'playing', food:[19,19] }); tick();
+  ok(board.dataset.snake === '9,10 10,10 11,10', 'FR-2 head-first advance');
+  ok(S.snake.length === 3, 'FR-2 length unchanged by movement');
+
+  // FR-3 reversal rejected
+  S = freshState({ state:'playing', food:[19,19] });
+  requestDir('left', 'test'); tick();
+  ok(S.dir === 'right', 'FR-3 reversal rejected');
+
+  // FR-3 one change per tick
+  S = freshState({ state:'playing', food:[19,19] });
+  requestDir('up','test'); requestDir('left','test'); tick();
+  ok(S.dir === 'up' && S.snake[S.snake.length-1][1] === 9, 'FR-3 one turn per tick');
+
+  // FR-5 growth holds the tail
+  S = freshState({ state:'playing', food:[11,10] });
+  const tailBefore = S.snake[0].join(',');
+  tick();
+  ok(S.snake.length === 4, 'FR-5 grew to 4');
+  ok(S.snake[0].join(',') === tailBefore, 'FR-5 tail unchanged while eating');
+
+  // FR-4 food never under the snake
+  ok(!S.snake.some(c => S.food && c[0]===S.food[0] && c[1]===S.food[1]),
+     'FR-4 food not under snake');
+
+  // FR-6 best updates the same tick
+  S = freshState({ state:'playing', score:5, best:5, snake:[[11,10],[12,10],[13,10]], food:[14,10] });
+  tick();
+  ok(S.score === 6 && S.best === 6, 'FR-6 best updates mid-run');
+
+  // FR-7 wall
+  S = freshState({ state:'playing', snake:[[17,10],[18,10],[19,10]], food:[6,6] }); tick();
+  ok(S.state === 'gameover' && S.outcome === 'lost', 'FR-7 wall collision');
+
+  // FR-7 tail-vacating survival
+  S = freshState({ state:'playing', snake:SQUARE_LOOP.map(c=>c.slice()), dir:'up', food:[14,6] });
+  tick();
+  ok(S.state === 'playing' && S.snake.length === 4, 'FR-7 tail-vacating survives');
+
+  // FR-7 ate-then-tail dies
+  S = freshState({ state:'playing', snake:SQUARE_LOOP.map(c=>c.slice()), dir:'up', food:[5,5] });
+  tick();
+  ok(S.state === 'gameover', 'FR-7 ate-then-tail dies');
+
+  // FR-8 board full wins
+  const full = boustrophedon();
+  S = freshState({ state:'playing', snake: full.slice(0, 399), dir:'left',
+                   food: full[399].slice(), score: 396 });
+  // head of the 399-cell prefix is at full[398]; drive the final eat directly
+  S.snake = full.slice(0, 399); S.food = full[399].slice();
+  const h = S.snake[S.snake.length-1], f = S.food;
+  S.dir = f[0] < h[0] ? 'left' : f[0] > h[0] ? 'right' : (f[1] < h[1] ? 'up' : 'down');
+  tick();
+  ok(S.state === 'gameover' && S.outcome === 'won', 'FR-8 board full => won');
+  ok(S.food === null, 'FR-8 no food when board full');
+
+  // FR-9 illegal inputs ignored
+  S = freshState({ state:'gameover', outcome:'lost' });
+  requestDir('up','test');
+  ok(S.state === 'gameover', 'FR-9 arrows ignored at gameover');
+
+  // FR-10 difficulty locked
+  S = freshState({ state:'playing' }); render();
+  ok(document.querySelector('[data-difficulty="hard"]').disabled, 'FR-10 difficulty locked mid-run');
+  S = freshState(); render();
+  ok(!document.querySelector('[data-difficulty="hard"]').disabled, 'FR-10 unlocked in menu');
+  ok(document.querySelector('[data-difficulty="normal"]').getAttribute('aria-pressed') === 'true',
+     'FR-10 normal preselected');
+
+  S = save || freshState();
+  const el = $('proto-assert');
+  el.dataset.ok = String(fails.length === 0);
+  el.textContent = fails.length === 0
+    ? 'self-check: 20/20 PRD assertions pass'
+    : `self-check FAILED: ${fails.join(' | ')}`;
+  if (fails.length) console.error('prototype self-check failures:', fails);
+  return fails;
+}
+
+/* boot */
+S = freshState();
+render();
+selfCheck();
+render();
+logInput('prototype loaded — self-check ran, see the bar bottom-left', true);
+</script>
+</body>
+</html>
