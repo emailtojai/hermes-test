@@ -23,6 +23,15 @@
              border-radius: 6px; margin: 12px 0; }
     .empty { opacity: .6; font-style: italic; padding: 16px 0; }
     [hidden] { display: none !important; }
+    .promo { margin-top: 16px; padding-top: 12px;
+             border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+    .promo-row { display: flex; gap: 8px; align-items: center; }
+    .promo-row label { min-width: 88px; }
+    .promo-row input { flex: 1; padding: 5px 8px; font: inherit;
+                       background: transparent; color: inherit;
+                       border: 1px solid currentColor; border-radius: 6px; }
+    .promo-status { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
+    .promo-status:empty { display: none; }
   </style>
 </head>
 <body>
@@ -43,6 +52,16 @@
     <div class="row"><span>Items</span><span data-testid="item-count">0</span></div>
   </div>
 
+  <div class="promo">
+    <div class="promo-row">
+      <label for="promo-input">Promo code</label>
+      <input id="promo-input" data-testid="promo-input" type="text" autocomplete="off" />
+      <button data-testid="promo-apply">Apply</button>
+    </div>
+    <div class="promo-status" data-testid="promo-status"></div>
+    <div data-testid="promo-error" class="error" role="alert" hidden></div>
+  </div>
+
   <p><button data-testid="reset-cart">Reset cart</button></p>
 
 <script type="module">
@@ -56,6 +75,17 @@
   }
   function clearError() { $('[data-testid="cart-error"]').hidden = true; }
 
+  function showPromoError(message) {
+    const el = $('[data-testid="promo-error"]');
+    el.textContent = message;
+    el.hidden = false;
+  }
+  function clearPromoError() {
+    const el = $('[data-testid="promo-error"]');
+    el.textContent = '';
+    el.hidden = true;
+  }
+
   async function loadCatalog() {
     const { items } = await (await fetch('/api/catalog')).json();
     $('[data-testid="catalog"]').innerHTML = items.map((p) => `
@@ -66,7 +96,7 @@
       </li>`).join('');
   }
 
-  function renderCart({ items, totals }) {
+  function renderCart({ items, totals, promo }) {
     $('[data-testid="cart-empty"]').hidden = items.length > 0;
     $('[data-testid="cart"]').innerHTML = items.map((line) => `
       <li data-testid="cart-line-${line.sku}">
@@ -80,6 +110,21 @@
     $('[data-testid="discount"]').textContent   = money(totals.discountCents);
     $('[data-testid="total"]').textContent      = money(totals.totalCents);
     $('[data-testid="item-count"]').textContent = String(totals.itemCount);
+
+    renderPromo(promo);
+  }
+
+  function renderPromo(promo) {
+    const status = $('[data-testid="promo-status"]');
+    status.innerHTML = '';
+    if (!promo) return;
+    const chip = document.createElement('span');
+    chip.setAttribute('data-testid', 'promo-active');
+    chip.textContent = promo.code;
+    const removeBtn = document.createElement('button');
+    removeBtn.setAttribute('data-testid', 'promo-remove');
+    removeBtn.textContent = 'Remove';
+    status.append(chip, removeBtn);
   }
 
   async function refresh() {
@@ -107,10 +152,39 @@
       renderCart(await res.json());
     }
 
-    if (target.dataset.testid === 'reset-cart' || target.getAttribute('data-testid') === 'reset-cart') {
+    if (target.getAttribute('data-testid') === 'reset-cart') {
       clearError();
+      clearPromoError();
       await fetch('/api/cart/reset', { method: 'POST' });
       await refresh();
+    }
+
+    if (target.getAttribute('data-testid') === 'promo-apply') {
+      const input = $('[data-testid="promo-input"]');
+      const trimmed = input.value.trim();
+      if (trimmed.length === 0) {
+        input.focus();
+        return;
+      }
+      clearPromoError();
+      const res = await fetch('/api/cart/promo', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: trimmed }),
+      });
+      const body = await res.json();
+      if (!res.ok) {
+        showPromoError(body.message);
+        return;
+      }
+      input.value = '';
+      renderCart(body);
+    }
+
+    if (target.getAttribute('data-testid') === 'promo-remove') {
+      clearPromoError();
+      const res = await fetch('/api/cart/promo', { method: 'DELETE' });
+      renderCart(await res.json());
     }
   });
 
