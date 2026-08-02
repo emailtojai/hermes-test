@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Snake</title>
+  <script>
+    if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+      document.documentElement.setAttribute('data-testenv', 'true');
+    }
+  </script>
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 24px;
+           max-width: 720px; margin-inline: auto; }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    .hud { display: flex; flex-wrap: wrap; gap: 16px; align-items: baseline;
+           padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+    .hud .item { display: inline-flex; gap: 6px; }
+    .hud .label { opacity: .6; }
+    .stage { position: relative; margin: 16px 0; }
+    [data-testid="snake-board"] {
+      display: grid;
+      grid-template-columns: repeat(20, 1fr);
+      grid-template-rows: repeat(20, 1fr);
+      aspect-ratio: 1 / 1;
+      width: 100%;
+      max-width: 480px;
+      gap: 0;
+      border: 1px solid currentColor;
+      background: color-mix(in srgb, currentColor 4%, transparent);
+    }
+    [data-testid="snake-board"] > .c {
+      border: 1px solid color-mix(in srgb, currentColor 6%, transparent);
+      background: transparent;
+    }
+    [data-testid="snake-board"] > .c[data-kind="body"] { background: #2ecc71; }
+    [data-testid="snake-board"] > .c[data-kind="head"] { background: #27ae60; }
+    [data-testid="snake-board"] > .c[data-kind="food"] { background: #e67e22; }
+    [data-testid="snake-board"] > .c[data-kind="dead"] { background: #c0392b; }
+    .overlay {
+      position: absolute; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; padding: 20px;
+      background: color-mix(in srgb, currentColor 40%, transparent);
+      color: white;
+      text-align: center;
+    }
+    button { padding: 6px 14px; border-radius: 6px; border: 1px solid currentColor;
+             background: transparent; color: inherit; cursor: pointer; font: inherit; }
+    button[disabled] { opacity: .5; cursor: not-allowed; }
+    button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 20%, transparent); }
+    .difficulty { display: inline-flex; gap: 8px; }
+    [data-testid="snake-error"] {
+      margin: 12px 0; padding: 10px 12px; border-radius: 6px;
+      background: #c0392b; color: #fff;
+    }
+    [data-testid="snake-keymap"] { opacity: .7; font-size: 13px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>Snake</h1>
+
+  <div data-testid="snake-error" hidden>Something went wrong. Reload to try again.</div>
+
+  <div class="hud">
+    <span class="item"><span class="label">Score</span><span data-testid="snake-score">0</span></span>
+    <span class="item"><span class="label">Best</span><span data-testid="snake-best-score">0</span></span>
+    <span class="item"><span class="label">Length</span><span data-testid="snake-length">3</span></span>
+    <span class="item"><span class="label">State</span><span data-testid="snake-state-label">menu</span></span>
+  </div>
+
+  <div class="stage">
+    <div
+      data-testid="snake-board"
+      data-cols="20"
+      data-rows="20"
+      data-state="menu"
+      data-snake=""
+      data-food="none"
+      data-direction="right"
+    ></div>
+
+    <div class="overlay" data-testid="snake-menu">
+      <div>Snake</div>
+      <div class="difficulty" data-testid="snake-difficulty">
+        <button data-testid="snake-difficulty-easy" data-difficulty="easy" aria-pressed="false">Easy</button>
+        <button data-testid="snake-difficulty-normal" data-difficulty="normal" aria-pressed="true">Normal</button>
+        <button data-testid="snake-difficulty-hard" data-difficulty="hard" aria-pressed="false">Hard</button>
+      </div>
+      <button data-testid="snake-start">Start</button>
+    </div>
+
+    <div class="overlay" data-testid="snake-pause" hidden>
+      <div>Paused</div>
+      <button data-testid="snake-resume">Resume</button>
+    </div>
+
+    <div class="overlay" data-testid="snake-gameover" hidden>
+      <div data-testid="snake-outcome-lost">You lost.</div>
+      <div data-testid="snake-outcome-won" hidden>You won!</div>
+      <div>Final score: <span data-testid="snake-final-score">0</span></div>
+      <div>Best: <span data-testid="snake-gameover-best">0</span></div>
+      <button data-testid="snake-restart">Play again</button>
+    </div>
+  </div>
+
+  <p data-testid="snake-keymap">
+    Arrows or WASD to move. Space to pause/resume. Enter to start or restart.
+  </p>
+
+<script type="module">
+  import { initialState, reducer, mulberry32 } from './snake/index.js';
+
+  const $ = (id) => document.querySelector(`[data-testid="${id}"]`);
+
+  const board = $('snake-board');
+  const scoreEl = $('snake-score');
+  const bestEl = $('snake-best-score');
+  const lengthEl = $('snake-length');
+  const stateLabelEl = $('snake-state-label');
+  const menuEl = $('snake-menu');
+  const pauseEl = $('snake-pause');
+  const gameoverEl = $('snake-gameover');
+  const outcomeLostEl = $('snake-outcome-lost');
+  const outcomeWonEl = $('snake-outcome-won');
+  const finalScoreEl = $('snake-final-score');
+  const gameoverBestEl = $('snake-gameover-best');
+  const errorEl = $('snake-error');
+  const startBtn = $('snake-start');
+  const restartBtn = $('snake-restart');
+  const resumeBtn = $('snake-resume');
+  const difficultyGroup = $('snake-difficulty');
+  const difficultyBtns = {
+    easy: $('snake-difficulty-easy'),
+    normal: $('snake-difficulty-normal'),
+    hard: $('snake-difficulty-hard'),
+  };
+
+  const cells = [];
+  for (let y = 0; y < 20; y++) {
+    for (let x = 0; x < 20; x++) {
+      const div = document.createElement('div');
+      div.className = 'c';
+      div.dataset.kind = 'empty';
+      board.appendChild(div);
+      cells.push(div);
+    }
+  }
+  const cellAt = (x, y) => cells[y * 20 + x];
+
+  const rng = mulberry32((Date.now ? Date.now() : 1) | 0);
+
+  let state = initialState({ rng });
+  let scheduled = null;
+  let lastKinds = new Array(400).fill('empty');
+
+  function serializeSnake(snake) {
+    return snake.map((c) => `${c[0]},${c[1]}`).join(' ');
+  }
+  function serializeFood(food) {
+    return food ? `${food[0]},${food[1]}` : 'none';
+  }
+
+  function render() {
+    board.dataset.state = state.state;
+    board.dataset.snake = serializeSnake(state.snake);
+    board.dataset.food = serializeFood(state.food);
+    board.dataset.direction = state.dir;
+    if (state.state === 'gameover' && state.outcome) {
+      board.dataset.outcome = state.outcome;
+    } else {
+      delete board.dataset.outcome;
+    }
+
+    const nextKinds = new Array(400).fill('empty');
+    const isDead = state.state === 'gameover' && state.outcome === 'lost';
+    for (let i = 0; i < state.snake.length; i++) {
+      const [x, y] = state.snake[i];
+      if (x < 0 || x >= 20 || y < 0 || y >= 20) continue;
+      const isHead = i === state.snake.length - 1;
+      nextKinds[y * 20 + x] = isDead ? 'dead' : (isHead ? 'head' : 'body');
+    }
+    if (state.food) {
+      const [fx, fy] = state.food;
+      if (fx >= 0 && fx < 20 && fy >= 0 && fy < 20) {
+        nextKinds[fy * 20 + fx] = 'food';
+      }
+    }
+    for (let i = 0; i < 400; i++) {
+      if (nextKinds[i] !== lastKinds[i]) {
+        cells[i].dataset.kind = nextKinds[i];
+      }
+    }
+    lastKinds = nextKinds;
+
+    const scoreText = String(state.score);
+    if (scoreEl.textContent !== scoreText) scoreEl.textContent = scoreText;
+    const bestText = String(state.bestScore);
+    if (bestEl.textContent !== bestText) bestEl.textContent = bestText;
+    const lenText = String(state.snake.length);
+    if (lengthEl.textContent !== lenText) lengthEl.textContent = lenText;
+    if (stateLabelEl.textContent !== state.state) stateLabelEl.textContent = state.state;
+
+    menuEl.hidden = state.state !== 'menu';
+    pauseEl.hidden = state.state !== 'paused';
+    gameoverEl.hidden = state.state !== 'gameover';
+
+    if (state.state === 'gameover') {
+      const won = state.outcome === 'won';
+      outcomeWonEl.hidden = !won;
+      outcomeLostEl.hidden = won;
+      finalScoreEl.textContent = String(state.score);
+      gameoverBestEl.textContent = String(state.bestScore);
+    }
+
+    const locked = state.state !== 'menu';
+    for (const d of ['easy', 'normal', 'hard']) {
+      const btn = difficultyBtns[d];
+      btn.disabled = locked;
+      btn.setAttribute('aria-pressed', state.difficulty === d ? 'true' : 'false');
+    }
+    difficultyGroup.dataset.locked = locked ? 'true' : 'false';
+  }
+
+  function dispatch(event) {
+    state = reducer(state, event, rng);
+  }
+
+  function clearScheduled() {
+    if (scheduled !== null) {
+      clearTimeout(scheduled);
+      scheduled = null;
+    }
+  }
+
+  function scheduleTick() {
+    clearScheduled();
+    if (state.state !== 'playing') return;
+    scheduled = setTimeout(loop, state.tickIntervalMs);
+  }
+
+  function loop() {
+    scheduled = null;
+    try {
+      dispatch({ kind: 'tick' });
+      render();
+      scheduleTick();
+    } catch (err) {
+      handleFatal(err);
+    }
+  }
+
+  function handleFatal(_err) {
+    clearScheduled();
+    state = {
+      ...state,
+      state: 'gameover',
+      outcome: 'lost',
+      gameoverCause: state.gameoverCause ?? 'wall',
+    };
+    try { render(); } catch (_e) { /* swallow */ }
+    errorEl.hidden = false;
+  }
+
+  function safeDispatchAndRender(event) {
+    try {
+      dispatch(event);
+      render();
+      if (state.state === 'playing' && scheduled === null) {
+        scheduleTick();
+      } else if (state.state !== 'playing') {
+        clearScheduled();
+      }
+    } catch (err) {
+      handleFatal(err);
+    }
+  }
+
+  const KEY_TO_DIR = {
+    ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+    w: 'up', W: 'up',
+    s: 'down', S: 'down',
+    a: 'left', A: 'left',
+    d: 'right', D: 'right',
+  };
+  const PREVENT_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ',
+  ]);
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.defaultPrevented) return;
+    const key = ev.key;
+    const active = state.state === 'playing' || state.state === 'paused';
+    if (active && PREVENT_KEYS.has(key)) {
+      ev.preventDefault();
+    }
+
+    if (key in KEY_TO_DIR) {
+      if (state.state === 'playing') {
+        safeDispatchAndRender({ kind: 'input', dir: KEY_TO_DIR[key] });
+      }
+      return;
+    }
+    if (key === ' ') {
+      if (state.state === 'playing') {
+        safeDispatchAndRender({ kind: 'pause' });
+      } else if (state.state === 'paused') {
+        safeDispatchAndRender({ kind: 'resume' });
+      }
+      return;
+    }
+    if (key === 'Enter') {
+      if (state.state === 'menu') {
+        safeDispatchAndRender({ kind: 'start' });
+      } else if (state.state === 'paused') {
+        safeDispatchAndRender({ kind: 'resume' });
+      } else if (state.state === 'gameover') {
+        safeDispatchAndRender({ kind: 'restart' });
+      }
+      return;
+    }
+  });
+
+  startBtn.addEventListener('click', () => {
+    safeDispatchAndRender({ kind: 'start' });
+  });
+  restartBtn.addEventListener('click', () => {
+    safeDispatchAndRender({ kind: 'restart' });
+  });
+  resumeBtn.addEventListener('click', () => {
+    safeDispatchAndRender({ kind: 'resume' });
+  });
+  for (const d of ['easy', 'normal', 'hard']) {
+    difficultyBtns[d].addEventListener('click', () => {
+      safeDispatchAndRender({ kind: 'selectDifficulty', value: d });
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.state === 'playing') {
+      safeDispatchAndRender({ kind: 'pause' });
+    }
+  });
+  window.addEventListener('blur', () => {
+    if (state.state === 'playing') {
+      safeDispatchAndRender({ kind: 'pause' });
+    }
+  });
+
+  if (document.documentElement.dataset.testenv === 'true') {
+    window.__snake_test__ = {
+      setStateForTest(partial) {
+        try {
+          const prevState = state.state;
+          state = { ...state, ...partial };
+          render();
+          if (state.state === 'playing' && prevState !== 'playing') {
+            scheduleTick();
+          } else if (state.state !== 'playing') {
+            clearScheduled();
+          } else if (scheduled === null) {
+            scheduleTick();
+          }
+        } catch (err) {
+          handleFatal(err);
+        }
+      },
+    };
+  }
+
+  render();
+</script>
+</body>
+</html>
