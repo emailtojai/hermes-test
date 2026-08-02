@@ -100,6 +100,26 @@ describe('calculateTotals', () => {
     expect(() => calculateTotals([], 101)).toThrow(/between 0 and 100/);
     expect(() => calculateTotals([], -1)).toThrow(/between 0 and 100/);
   });
+
+  it('FR-7: 333c subtotal at 10% rounds to 33c discount, 300c total', () => {
+    const totals = calculateTotals(
+      [{ ...mug, priceCents: 333, quantity: 1 }],
+      10,
+    );
+    expect(totals.subtotalCents).toBe(333);
+    expect(totals.discountCents).toBe(33);
+    expect(totals.totalCents).toBe(300);
+  });
+
+  it('FR-7: 5c subtotal at 10% rounds half-up to 1c discount, 4c total', () => {
+    const totals = calculateTotals(
+      [{ ...mug, priceCents: 5, quantity: 1 }],
+      10,
+    );
+    expect(totals.subtotalCents).toBe(5);
+    expect(totals.discountCents).toBe(1);
+    expect(totals.totalCents).toBe(4);
+  });
 });
 
 describe('formatCents', () => {
